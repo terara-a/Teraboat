@@ -31,6 +31,13 @@ footer div:first-child{flex:1}
 #reset:enabled:hover{border-color:#5146d7}
 #reset:disabled{opacity:.55}
 @media(max-width:500px){section button{gap:10px}footer{gap:5%}#reset{padding:10px}p{font-size:13px}}
+#debug{width:min(840px,94%);margin:0 auto 36px;padding:20px;background:white;border:1px solid #dce1eb;border-radius:16px;font-size:14px}
+#debug h2{margin:0 0 8px;font-size:18px}
+#debug table{width:100%;text-align:left;border-collapse:collapse;margin:16px 0;font-variant-numeric:tabular-nums}
+#debug :is(th,td){padding:8px 2px;border-bottom:1px solid #eee}
+#debug summary{cursor:pointer;font-weight:bold}
+#events{white-space:pre-wrap;max-height:180px;overflow:auto;line-height:1.8;margin-top:8px}
+@media(max-width:500px){#debug{font-size:12px;padding:10px}}
 </style>
 <header><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5146d7"/><path d="M9 22v-5m7 5V12m7 10V7" stroke="white" stroke-width="3.5" stroke-linecap="round"/></svg>Teraboat</strong><span id="online">接続中…</span></header>
 <main>
@@ -39,7 +46,49 @@ footer div:first-child{flex:1}
 <footer><div><div class="row"><b id="label">投票状況</b><span id="count"></span></div><div class="track"><div id="bar"></div></div></div>
 <button id="reset" disabled>↻　リセット</button></footer>
 </main>
+<aside id="debug" hidden>
+  <h2>接続デバッグ</h2>
+  <div id="health">接続情報を待っています。集計役が旧版の場合は全員で再読み込みしてください。</div>
+  <table><thead><tr><th>接続 ID</th><th>参加時刻</th><th>最終応答</th><th>状態</th></tr></thead>
+  <tbody id="members"></tbody></table>
+  <details open><summary>接続ログ（直近40件）</summary><div id="events"></div></details>
+</aside>
+<script src="./diagnostics.js"></script>
 <script>
+let debugMode=new URLSearchParams(location.search).has('debug')
+let snapshot,receivedAt
+function clearDebug(){
+  snapshot=null
+  $('health').textContent='再接続中…'
+  $('members').replaceChildren()
+  $('events').replaceChildren()
+}
+function updateDebug(data){
+  if(!debugMode || !Array.isArray(data?.rows) || !Array.isArray(data.events)) return
+  snapshot=data
+  receivedAt=Date.now()
+  $('events').textContent=data.events.slice(0,40).map(e=>
+    clock(e.time)+'　'+e.id+'　'+e.action).join('\n')
+  drawDebug()
+}
+function clock(ms){return new Date(ms).toLocaleTimeString('ja-JP',{hour12:false})}
+function drawDebug(){
+  if(!snapshot) return
+  const {rows,me}=snapshot
+  const elapsed=Date.now()-receivedAt
+  $('health').textContent=elapsed>25000?'接続情報の更新が止まっています':
+    '自分は '+me+' ・ '+rows.length+' 接続 ・ 1タブにつき1接続'
+  $('members').replaceChildren(...rows.map(member=>{
+    const tr=document.createElement('tr')
+    const age=Math.floor((member.age+elapsed)/1000)
+    const slow=age>=35 && !member.host
+    if(slow) tr.style.color='#aa4313'
+    const values=[member.id+(me===member.id?'（自分）':''),clock(member.joined),
+      member.host?'—':age+'秒前',elapsed>25000?'更新停止':member.host?'集計役':slow?'応答遅延':'接続中']
+    for(const value of values) tr.insertCell().textContent=value
+    return tr
+  }))
+}
 const endpoint = ""
 const $ = id=>document.getElementById(id)
 const sizes=['SS','S','M','L']
@@ -87,8 +136,14 @@ function connect(){
     return
   }
   socket=new WebSocket(endpoint||new URL('/vote',location.href).href.replace(/^http/,'ws'))
-  socket.onmessage=e=>render(JSON.parse(e.data))
+  socket.onopen=()=>{if(debugMode) socket.send('{"watch":true}')}
+  socket.onmessage=e=>{
+    const msg=JSON.parse(e.data)
+    if(msg.debug) updateDebug(msg.debug)
+    else render(msg)
+  }
   socket.onclose=()=>{
+    clearDebug()
     $('online').className=''
     $('online').textContent='再接続中…'
     $('hint').textContent='接続が切れました。復帰後に投票状況をご確認ください。'
@@ -113,6 +168,7 @@ function join(host){
   function stop(){
     ended=true
     clearTimeout(timeout)
+    watchHost=null
     relay=null
     peer.destroy()
     removeEventListener('pagehide',stop)
@@ -121,6 +177,7 @@ function join(host){
   function retry(){
     if(ended) return
     stop()
+    clearDebug()
     $('online').className=''
     $('online').textContent='再接続中…'
     $('hint').textContent='接続を確認しています。再接続後は投票状況をご確認ください。'
@@ -142,10 +199,13 @@ function join(host){
       return
     }
     const channel=peer.connect(id,{reliable:true,serialization:'json'})
+    channel.on('open',()=>{if(debugMode) channel.send({watch:true})})
     channel.on('close',retry)
     channel.on('error',retry)
     channel.on('data',state=>{
       if(ended) return
+      if(state?.ping) return channel.send({pong:true})
+      if(state?.debug) return updateDebug(state.debug)
       clearTimeout(timeout)
       relay=msg=>channel.send(msg)
       render(state)
@@ -156,6 +216,17 @@ function join(host){
 function manageVotes(peer,ended){
   const self={send:render}
   const votes=new Map([[self,null]])
+  const monitor=diagnostics((client,msg)=>{
+    if(client===self) updateDebug(msg.debug)
+    else if(client.open) client.send(msg)
+  },self)
+  watchHost=()=>monitor.watch(self)
+  monitor.add(self,debugMode)
+  const heartbeat=setInterval(()=>{
+    if(ended()) return clearInterval(heartbeat)
+    for(const client of votes.keys()) if(client!==self && client.open) client.send({ping:true})
+    monitor.publish()
+  },5000)
   let current=1,result=null
   function sync(){
     if(ended()) return
@@ -179,16 +250,39 @@ function manageVotes(peer,ended){
     sync()
   }
   peer.on('connection',channel=>{
-    const leave=()=>{if(votes.delete(channel)) sync()}
-    channel.on('close',leave)
-    channel.on('error',leave)
-    channel.on('open',()=>{votes.set(channel,null);sync()})
-    channel.on('data',msg=>receive(channel,msg))
+    const leave=reason=>{
+      if(!votes.delete(channel)) return
+      monitor.remove(channel,reason)
+      sync()
+    }
+    channel.on('close',()=>leave('切断'))
+    channel.on('error',()=>leave('通信エラー'))
+    channel.on('open',()=>{votes.set(channel,null);monitor.add(channel);sync()})
+    channel.on('data',msg=>{
+      if(msg?.watch) return monitor.watch(channel)
+      if(msg?.pong) return monitor.pong(channel)
+      receive(channel,msg)
+    })
   })
   relay=msg=>receive(self,msg)
   sync()
 }
 addEventListener('pageshow',e=>{if(e.persisted) location.reload()})
+let watchHost
+$('debug').hidden=!debugMode
+setInterval(()=>{if(debugMode) drawDebug()},1000)
+addEventListener('keydown',e=>{
+  if(e.key.toLowerCase()!=='d'||e.ctrlKey||e.altKey||e.metaKey||e.repeat) return
+  debugMode=!debugMode
+  $('debug').hidden=!debugMode
+  const url=new URL(location.href)
+  if(debugMode){
+    url.searchParams.set('debug','')
+    if(watchHost) watchHost()
+    else send({watch:true})
+  }else url.searchParams.delete('debug')
+  history.replaceState(null,'',url)
+})
 connect()
 </script>
 </html>
