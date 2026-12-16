@@ -52,14 +52,11 @@ npm start
 
 ## GitHub Pages の自動更新
 
-公開元は `gh-pages` のルートです。`main` へのマージ後、GitHub Actions が最新の `docs/` と公開ブランチを比較し、差があるときだけ通常の push で更新します。公開先だけに追加したファイルは次回の同期で消えるため、変更は `docs/` に加えてください。
+PR ではテストを実行します。main へのマージ後、テストに成功すると GitHub Actions が docs/ の内容を直接 GitHub Pages に公開します。gh-pages ブランチへの書き込み、専用 GitHub App、追加のシークレットは不要です。
 
 ### 初回設定
 
-1. Teraboat 専用の GitHub App を作成します。Webhook は不要です。リポジトリ権限は Contents の Read and write と必須の Metadata に限定し、Teraboat のみにインストールします。標準の GITHUB_TOKEN での push はブランチ公開方式の [Pages ビルドを開始しません](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
-2. Settings → Environments に `pages-sync` を作り、デプロイ可能なブランチを `main` に限定します。環境変数 `PAGES_APP_CLIENT_ID` に Client ID、環境シークレット `PAGES_APP_PRIVATE_KEY` に App の秘密鍵（PEM 全文）を登録します。
-3. Settings → Rules → Rulesets で次のブランチルールを Active にします。ルールは分け、更新制限の例外を他の保護に適用しないようにします。
-   - `main` には Require a pull request before merging、Block force pushes、Restrict deletions。専用 App も例外にしません。
-   - `gh-pages` には Block force pushes、Restrict deletions。例外なしにします。
-   - `gh-pages` の別ルールで Restrict updates を有効にし、専用 App だけを Always allow のバイパス対象にします。
-4. Settings → Pages の公開元は Deploy from a branch、`gh-pages`、`/(root)` のままにします。設定後は Actions → Sync docs to gh-pages から `main` を選んで手動実行もできます。差分がある場合は後続の Pages ビルドも確認します。
+1. Settings → Pages → Build and deployment の Source で GitHub Actions を選びます。ワークフローはこのリポジトリに含まれています。
+2. Settings → Environments → github-pages → Deployment branches and tags で、公開を許可するブランチを main のみにします。
+
+再公開する場合は Actions → GitHub Pages → Run workflow で main を選びます。
