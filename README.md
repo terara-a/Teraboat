@@ -49,3 +49,14 @@ npm start
 一般的なクローラー、リンクプレビュー、Headless Chrome の User-Agent では自動参加を停止します。誤判定された場合は「投票に参加」を押してください。ブラウザが事前描画したページは、実際に開かれた時点で参加処理を始めます。
 
 この対策にアクセス制限の効果はありません。通常のブラウザと同じ User-Agent を使う自動アクセスや、URL を知る第三者の参加は防げません。
+
+## GitHub Pages の自動更新
+
+PR ではテストを実行します。main へのマージ後、テストに成功すると GitHub Actions が docs/ の内容を直接 GitHub Pages に公開します。gh-pages ブランチへの書き込み、専用 GitHub App、追加のシークレットは不要です。
+
+### 初回設定
+
+1. Settings → Pages → Build and deployment の Source で GitHub Actions を選びます。ワークフローはこのリポジトリに含まれています。
+2. Settings → Environments → github-pages → Deployment branches and tags で、公開を許可するブランチを main のみにします。
+
+再公開する場合は Actions → GitHub Pages → Run workflow で main を選びます。
