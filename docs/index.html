@@ -2,6 +2,8 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow, nosnippet">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml" sizes="any">
 <title>Teraboat | タスク見積り</title>
 <style>
 *{box-sizing:border-box}
@@ -27,7 +29,8 @@ footer{margin-top:38px;gap:10%;text-align:left;font-size:14px}
 footer div:first-child{flex:1}
 .track{height:7px;border-radius:10px;background:#e1e5ee;margin-top:10px;overflow:hidden}
 #bar{background:#574ae0;height:100%;transition:width .2s}
-#reset{padding:12px 18px}
+#reset,#joinButton{padding:12px 18px}
+#joinButton{margin-bottom:24px;background:#5146d7;color:white}
 #reveal{margin-top:20px;padding:11px 18px;font-size:14px;color:#463bc3;border-color:#c6c1fa}
 #reveal:enabled:hover{background:#eeecff}
 #reveal:disabled{opacity:.55}
@@ -45,6 +48,7 @@ footer div:first-child{flex:1}
 <header><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5146d7"/><path d="M9 22v-5m7 5V12m7 10V7" stroke="white" stroke-width="3.5" stroke-linecap="round"/></svg>Teraboat</strong><span id="online">接続中…</span></header>
 <main>
 <div aria-live="polite"><h1 id="title">サイズを選んでください</h1><p id="hint">全員が投票すると、結果が表示されます。</p></div>
+<button id="joinButton" hidden>投票に参加</button>
 <section></section>
 <footer><div><div class="row"><b id="label">投票状況</b><span id="count"></span></div><div class="track"><div id="bar"></div></div></div>
 <button id="reset" disabled>↻　リセット</button></footer>
@@ -359,6 +363,26 @@ addEventListener('keydown',e=>{
   }else url.searchParams.delete('debug')
   history.replaceState(null,'',url)
 })
-connect()
+function startVoting(){
+  // Keep previews out of the vote, including browsers prerendering a future visit.
+  if(document.prerendering){
+    document.addEventListener('prerenderingchange',startVoting,{once:true})
+    return
+  }
+  const preview=/bot(?:\b|_)|chatgpt-user|crawler|spider|slurp|headlesschrome|bingpreview|facebookexternalhit|meta-external|linkpreview|skypeuripreview|whatsapp|embedly|unfurl|google-inspectiontool|googleother|google-extended/i
+  if(!preview.test(navigator.userAgent)) return connect()
+
+  $('online').textContent='未参加'
+  $('hint').textContent='プレビューでは自動接続しません。参加するには下のボタンを押してください。'
+  const join=$('joinButton')
+  join.hidden=false
+  join.onclick=()=>{
+    join.hidden=true
+    $('online').textContent='接続中…'
+    $('hint').textContent='接続しています。'
+    connect()
+  }
+}
+startVoting()
 </script>
 </html>

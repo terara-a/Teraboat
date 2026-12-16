@@ -6,8 +6,10 @@ const monitor=require('./docs/diagnostics.js')((client,msg)=>{
   if(client.readyState===1) client.send(JSON.stringify(msg))
 })
 const script=readFileSync(__dirname+'/docs/diagnostics.js')
+const favicon=readFileSync(__dirname+'/docs/favicon.svg')
 const server = http.createServer((req,res)=>{
   const path=req.url.split('?')[0]
+  if(path==='/favicon.svg') return res.writeHead(200,{'Content-Type':'image/svg+xml'}).end(favicon)
   if(path==='/diagnostics.js') return res.writeHead(200,{'Content-Type':'text/javascript'}).end(script)
   if (!['/','/index.html'].includes(path)) return res.writeHead(404).end()
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(page)
