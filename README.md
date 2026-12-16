@@ -49,3 +49,17 @@ npm start
 一般的なクローラー、リンクプレビュー、Headless Chrome の User-Agent では自動参加を停止します。誤判定された場合は「投票に参加」を押してください。ブラウザが事前描画したページは、実際に開かれた時点で参加処理を始めます。
 
 この対策にアクセス制限の効果はありません。通常のブラウザと同じ User-Agent を使う自動アクセスや、URL を知る第三者の参加は防げません。
+
+## GitHub Pages の自動更新
+
+公開元は `gh-pages` のルートです。`main` へのマージ後、GitHub Actions が最新の `docs/` と公開ブランチを比較し、差があるときだけ通常の push で更新します。公開先だけに追加したファイルは次回の同期で消えるため、変更は `docs/` に加えてください。
+
+### 初回設定
+
+1. Teraboat 専用の GitHub App を作成します。Webhook は不要です。リポジトリ権限は Contents の Read and write と必須の Metadata に限定し、Teraboat のみにインストールします。標準の GITHUB_TOKEN での push はブランチ公開方式の [Pages ビルドを開始しません](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
+2. Settings → Environments に `pages-sync` を作り、デプロイ可能なブランチを `main` に限定します。環境変数 `PAGES_APP_CLIENT_ID` に Client ID、環境シークレット `PAGES_APP_PRIVATE_KEY` に App の秘密鍵（PEM 全文）を登録します。
+3. Settings → Rules → Rulesets で次のブランチルールを Active にします。ルールは分け、更新制限の例外を他の保護に適用しないようにします。
+   - `main` には Require a pull request before merging、Block force pushes、Restrict deletions。専用 App も例外にしません。
+   - `gh-pages` には Block force pushes、Restrict deletions。例外なしにします。
+   - `gh-pages` の別ルールで Restrict updates を有効にし、専用 App だけを Always allow のバイパス対象にします。
+4. Settings → Pages の公開元は Deploy from a branch、`gh-pages`、`/(root)` のままにします。設定後は Actions → Sync docs to gh-pages から `main` を選んで手動実行もできます。差分がある場合は後続の Pages ビルドも確認します。
