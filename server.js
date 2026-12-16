@@ -15,22 +15,25 @@ const server = http.createServer((req,res)=>{
 const sockets = new WebSocketServer({server,path:'/vote',maxPayload:512})
 const sizes = ['SS','S','M','L']
 const votes = new Map()
-let result = null, round = 1
+let result = null, round = 1, manual = false
+const leader = ()=>votes.keys().next().value
 
 function reset(){
+  manual = false
   round++
   result = null
   for(const client of votes.keys()) votes.set(client,null)
 }
-function sync(){
+function sync(force=false){
   if (!votes.size) return reset()
   const submitted = [...votes.values()].filter(Boolean)
-  if (!result && submitted.length === votes.size){
+  if (!result && submitted.length && (force || submitted.length === votes.size)){
+    manual = force
     result = sizes.map(size=>submitted.filter(v=>v===size).length)
     for(const client of votes.keys()) votes.set(client,null)
   }
   for(const [client,mine] of votes){
-    client.send(JSON.stringify({round,online:votes.size,done:result?0:submitted.length,mine,result}))
+    client.send(JSON.stringify({round,online:votes.size,done:result?0:submitted.length,mine,result,manual,leader:client===leader()}))
   }
 }
 sockets.on('connection',client=>{
@@ -43,6 +46,13 @@ sockets.on('connection',client=>{
     try {data=JSON.parse(raw.toString())} catch {return}
     if(data?.watch) return monitor.watch(client)
     if(data?.round!==round) return
+    if(data.reveal===true){
+      if(client===leader() && !result){
+        // Refresh the count if it changed while the leader was confirming.
+        sync(data.done===[...votes.values()].filter(Boolean).length)
+      }
+      return
+    }
     if(data.reset===true) reset()
     else if(!result && sizes.includes(data.vote)) votes.set(client,data.vote)
     else return

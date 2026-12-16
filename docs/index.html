@@ -28,6 +28,9 @@ footer div:first-child{flex:1}
 .track{height:7px;border-radius:10px;background:#e1e5ee;margin-top:10px;overflow:hidden}
 #bar{background:#574ae0;height:100%;transition:width .2s}
 #reset{padding:12px 18px}
+#reveal{margin-top:20px;padding:11px 18px;font-size:14px;color:#463bc3;border-color:#c6c1fa}
+#reveal:enabled:hover{background:#eeecff}
+#reveal:disabled{opacity:.55}
 #reset:enabled:hover{border-color:#5146d7}
 #reset:disabled{opacity:.55}
 @media(max-width:500px){section button{gap:10px}footer{gap:5%}#reset{padding:10px}p{font-size:13px}}
@@ -45,6 +48,7 @@ footer div:first-child{flex:1}
 <section></section>
 <footer><div><div class="row"><b id="label">投票状況</b><span id="count"></span></div><div class="track"><div id="bar"></div></div></div>
 <button id="reset" disabled>↻　リセット</button></footer>
+<button id="reveal" hidden disabled>リーダー操作　現在の票で開示</button>
 </main>
 <aside id="debug" hidden>
   <h2>接続デバッグ</h2>
@@ -111,6 +115,13 @@ $('reset').onclick=()=>send({reset:true})
 function render(state){
   const {online,done,mine,result}=state
   round=state.round
+  $('reveal').hidden=!state.leader || !!result
+  $('reveal').disabled=!state.leader || !!result || !done
+  $('reveal').onclick=()=>{
+    if(confirm(online+'人中、投票済みの'+done+'票で結果を全員に開示しますか？\n未投票の人は今回の投票に参加できなくなります。')){
+      send({reveal:true,done})
+    }
+  }
   $('online').className='live'
   $('online').textContent=online+'人が参加中'
   const winners=result?sizes.filter((_,i)=>result[i]===Math.max(...result)):[]
@@ -123,7 +134,7 @@ function render(state){
     card.setAttribute('aria-pressed',String(chosen))
     card.lastChild.textContent=result?result[i]+'票':chosen?'✓ 選択中':''
   })
-  $('label').textContent=result?'投票結果':'投票状況'
+  $('label').textContent=result?(state.manual?'投票結果（手動開示）':'投票結果'):'投票状況'
   $('count').textContent=result?'計 '+result.reduce((a,b)=>a+b)+' 票':done+' / '+online+' 人'
   $('bar').style.width=(result?100:100*done/online)+'%'
   $('reset').disabled=!result&&!done
@@ -254,21 +265,27 @@ function manageVotes(peer,ended){
     }
     monitor.publish()
   },5000)
-  let current=1,result=null
-  function sync(){
+  let current=1,result=null,manual=false
+  function sync(force=false){
     if(ended()) return
     const submitted=[...votes.values()].filter(Boolean)
-    if(!result && submitted.length===votes.size){
+    if(!result && submitted.length && (force || submitted.length===votes.size)){
+      manual=force
       result=sizes.map(s=>submitted.filter(v=>v===s).length)
       for(const client of votes.keys()) votes.set(client,null)
     }
     for(const [client,mine] of votes){
-      if(active(client)) client.send({round:current,online:votes.size,done:submitted.length,mine,result})
+      if(active(client)) client.send({round:current,online:votes.size,done:submitted.length,mine,result,manual,leader:client===self})
     }
   }
   function receive(client,msg){
     if(!votes.has(client)||msg?.round!==current) return
+    if(msg.reveal===true){
+      if(client===self && !result) sync(true)
+      return
+    }
     if(msg.reset===true){
+      manual=false
       current++
       result=null
       for(const member of votes.keys()) votes.set(member,null)
