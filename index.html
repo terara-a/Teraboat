@@ -152,7 +152,22 @@ function connect(){
   }
 }
 let relay
+// A duplicated tab can inherit sessionStorage. Reuse the key only on reload.
+function createTabId(){
+  const key='teraboat.tab'
+  const fresh=crypto.randomUUID()
+  try{
+    if(performance.getEntriesByType('navigation')[0]?.type==='reload'){
+      const previous=sessionStorage.getItem(key)
+      if(previous) return previous
+    }
+    sessionStorage.setItem(key,fresh)
+  }catch{} // Storage is optional. The heartbeat still expires silent connections.
+  return fresh
+}
+let tabId
 function startPeers(){
+  tabId=createTabId()
   const script=document.createElement('script')
   script.src='./peerjs.min.js'
   script.onload=()=>join(true)
@@ -198,7 +213,7 @@ function join(host){
       manageVotes(peer,()=>ended)
       return
     }
-    const channel=peer.connect(id,{reliable:true,serialization:'json'})
+    const channel=peer.connect(id,{reliable:true,serialization:'json',metadata:{tabId}})
     channel.on('open',()=>{if(debugMode) channel.send({watch:true})})
     channel.on('close',retry)
     channel.on('error',retry)
@@ -216,15 +231,27 @@ function join(host){
 function manageVotes(peer,ended){
   const self={send:render}
   const votes=new Map([[self,null]])
+  const slots=new Map()
+  const active=client=>client===self || (client.open && !slots.get(client)?.leaving)
   const monitor=diagnostics((client,msg)=>{
     if(client===self) updateDebug(msg.debug)
-    else if(client.open) client.send(msg)
+    else if(active(client)) client.send(msg)
   },self)
   watchHost=()=>monitor.watch(self)
   monitor.add(self,debugMode)
   const heartbeat=setInterval(()=>{
     if(ended()) return clearInterval(heartbeat)
-    for(const client of votes.keys()) if(client!==self && client.open) client.send({ping:true})
+    for(const [client,slot] of slots){
+      if(slot.leaving) continue
+      if(slot.missed>=12){
+        remove(client,'応答なしで切断')
+        client.close()
+        sync()
+      }else if(client.open){
+        slot.missed++
+        client.send({ping:true})
+      }else scheduleLeave(client,'切断')
+    }
     monitor.publish()
   },5000)
   let current=1,result=null
@@ -236,7 +263,7 @@ function manageVotes(peer,ended){
       for(const client of votes.keys()) votes.set(client,null)
     }
     for(const [client,mine] of votes){
-      client.send({round:current,online:votes.size,done:submitted.length,mine,result})
+      if(active(client)) client.send({round:current,online:votes.size,done:submitted.length,mine,result})
     }
   }
   function receive(client,msg){
@@ -249,18 +276,50 @@ function manageVotes(peer,ended){
     else return
     sync()
   }
-  peer.on('connection',channel=>{
-    const leave=reason=>{
-      if(!votes.delete(channel)) return
-      monitor.remove(channel,reason)
+  function remove(channel,reason){
+    const slot=slots.get(channel)
+    if(!slot) return
+    clearTimeout(slot.leaving)
+    slots.delete(channel)
+    votes.delete(channel)
+    monitor.remove(channel,reason)
+  }
+  function scheduleLeave(channel,reason){
+    const slot=slots.get(channel)
+    if(!slot || slot.leaving || ended()) return
+    // Keep the ballot pending while the reloaded page reconnects.
+    slot.leaving=setTimeout(()=>{
+      if(!slots.has(channel) || ended()) return
+      remove(channel,reason)
       sync()
-    }
-    channel.on('close',()=>leave('切断'))
-    channel.on('error',()=>leave('通信エラー'))
-    channel.on('open',()=>{votes.set(channel,null);monitor.add(channel);sync()})
+    },8000)
+  }
+  peer.on('connection',channel=>{
+    channel.on('close',()=>scheduleLeave(channel,'切断'))
+    channel.on('error',()=>scheduleLeave(channel,'通信エラー'))
+    channel.on('open',()=>{
+      if(ended() || slots.has(channel)) return
+      const key=channel.metadata?.tabId
+      let vote=null
+      if(typeof key==='string' && key){
+        for(const [old,slot] of slots){
+          if(slot.key!==key) continue
+          vote=votes.get(old)
+          remove(old,'再接続で交代')
+          old.close()
+          break
+        }
+      }
+      slots.set(channel,{key,missed:0,leaving:null})
+      votes.set(channel,vote)
+      monitor.add(channel)
+      sync()
+    })
     channel.on('data',msg=>{
+      const slot=slots.get(channel)
+      if(!slot || slot.leaving) return
       if(msg?.watch) return monitor.watch(channel)
-      if(msg?.pong) return monitor.pong(channel)
+      if(msg?.pong){slot.missed=0;monitor.pong(channel);return}
       receive(channel,msg)
     })
   })
